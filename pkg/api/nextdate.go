@@ -12,6 +12,14 @@ import (
 // maxDays — максимально допустимый интервал в днях для правила "d".
 const maxDays = 400
 
+// maxSearchDays — предел перебора дат для правил "w" и "m". Любое выполнимое
+// правило даёт дату не позже чем через четыре года (29 февраля бывает раз
+// в четыре года), поэтому пяти лет достаточно. Защищает от бесконечного цикла.
+const maxSearchDays = 5 * 366
+
+// errNoDate возвращается, если правило не даёт ни одной даты в пределах maxSearchDays.
+var errNoDate = errors.New("правило повторения не даёт ни одной даты")
+
 // NextDate вычисляет следующую дату выполнения задачи.
 //
 // now — время, от которого ищется ближайшая дата;
@@ -26,7 +34,10 @@ const maxDays = 400
 //
 // Возвращаемая дата всегда больше и now, и dstart.
 func NextDate(now time.Time, dstart string, repeat string) (string, error) {
-	if repeat == "" {
+	// Fields отбрасывает пробелы, поэтому строка из одних пробелов
+	// даёт пустой слайс и обрабатывается как отсутствие правила.
+	parts := strings.Fields(repeat)
+	if len(parts) == 0 {
 		return "", errors.New("правило повторения не указано")
 	}
 
@@ -36,7 +47,6 @@ func NextDate(now time.Time, dstart string, repeat string) (string, error) {
 	}
 	now = truncateDay(now)
 
-	parts := strings.Fields(repeat)
 	switch parts[0] {
 	case "d":
 		return nextByDays(now, date, parts[1:])
@@ -96,7 +106,7 @@ func nextByWeekdays(now, date time.Time, args []string) (string, error) {
 	}
 
 	date = searchStart(now, date)
-	for {
+	for i := 0; i < maxSearchDays; i++ {
 		date = date.AddDate(0, 0, 1)
 		// time.Weekday: воскресенье = 0, в правиле воскресенье = 7.
 		wd := int(date.Weekday())
@@ -107,6 +117,7 @@ func nextByWeekdays(now, date time.Time, args []string) (string, error) {
 			return date.Format(DateFormat), nil
 		}
 	}
+	return "", errNoDate
 }
 
 // nextByMonthDays обрабатывает правило "m <дни месяца> [месяцы]".
@@ -142,8 +153,12 @@ func nextByMonthDays(now, date time.Time, args []string) (string, error) {
 		}
 	}
 
+	if !monthRuleFeasible(days, lastDays, months, allMonths) {
+		return "", errors.New("правило m: указанных дней нет ни в одном из указанных месяцев")
+	}
+
 	date = searchStart(now, date)
-	for {
+	for i := 0; i < maxSearchDays; i++ {
 		date = date.AddDate(0, 0, 1)
 		if !allMonths && !months[date.Month()] {
 			continue
@@ -153,6 +168,41 @@ func nextByMonthDays(now, date time.Time, args []string) (string, error) {
 		if days[day] || (lastDays[1] && day == last) || (lastDays[2] && day == last-1) {
 			return date.Format(DateFormat), nil
 		}
+	}
+	return "", errNoDate
+}
+
+// monthRuleFeasible проверяет, что правило "m" хотя бы иногда выполнимо:
+// среди выбранных месяцев есть такой, в котором бывает хотя бы один из
+// выбранных дней. Например, "m 31 2" (31 февраля) невыполнимо, а "m 29 2" —
+// выполнимо раз в четыре года. Правила -1 и -2 выполнимы всегда.
+func monthRuleFeasible(days [32]bool, lastDays [3]bool, months [13]bool, allMonths bool) bool {
+	if lastDays[1] || lastDays[2] {
+		return true
+	}
+	for m := time.January; m <= time.December; m++ {
+		if !allMonths && !months[m] {
+			continue
+		}
+		for d := 1; d <= maxDaysInMonth(m); d++ {
+			if days[d] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// maxDaysInMonth возвращает наибольшее возможное число дней в месяце
+// (для февраля — 29, как в високосный год).
+func maxDaysInMonth(m time.Month) int {
+	switch m {
+	case time.February:
+		return 29
+	case time.April, time.June, time.September, time.November:
+		return 30
+	default:
+		return 31
 	}
 }
 
@@ -184,6 +234,10 @@ func afterNow(date, now time.Time) bool {
 // nextDateHandler обрабатывает GET /api/nextdate?now=<20060102>&date=<20060102>&repeat=<правило>.
 // В ответ возвращает следующую дату в формате 20060102 либо текст ошибки.
 func nextDateHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 
 	now := time.Now()

@@ -93,13 +93,19 @@ go test ./tests
 | `DBFile`       | `../scheduler.db`  | путь к базе; переопределяется `TODO_DBFILE`           |
 | `FullNextDate` | `true`             | проверять правила `w` и `m`                           |
 | `Search`       | `true`             | проверять поиск в `/api/tasks`                        |
-| `Token`        | пусто              | JWT-токен, если сервер запущен с `TODO_PASSWORD`      |
+| `Token`        | из `TODO_TOKEN`    | JWT-токен, если сервер запущен с `TODO_PASSWORD`      |
 
-Если сервер запущен с паролем, получите токен и подставьте его в `Token`:
+Если сервер запущен с паролем, тестам нужен токен. Он привязан к паролю
+и действует 8 часов, поэтому в `settings.go` не хранится, а читается
+из переменной окружения `TODO_TOKEN`. Получить токен и запустить тесты:
 
 ```bash
-curl -X POST -d '{"password":"12345"}' http://localhost:7540/api/signin
+export TODO_TOKEN=$(curl -s -X POST -d '{"password":"12345"}' http://localhost:7540/api/signin \
+  | sed -E 's/.*"token":"([^"]+)".*/\1/')
+go test ./tests
 ```
+
+Если сервер запущен без пароля, переменная `TODO_TOKEN` не нужна.
 
 Тест `TestTasks` удаляет все задачи из таблицы перед проверкой.
 

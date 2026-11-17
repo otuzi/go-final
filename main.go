@@ -10,6 +10,15 @@ import (
 )
 
 func main() {
+	// Вся работа вынесена в run, чтобы log.Fatal вызывался уже после
+	// выполнения отложенных вызовов: os.Exit внутри Fatal их пропускает.
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// run загружает конфигурацию, открывает базу данных и запускает сервер.
+func run() error {
 	// Переменные из .env подгружаются, если файл есть. Уже заданные в окружении
 	// переменные имеют приоритет и файлом не перезаписываются.
 	if err := godotenv.Load(); err == nil {
@@ -17,11 +26,9 @@ func main() {
 	}
 
 	if err := db.Init(db.ConfigFromEnv()); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer db.Close()
 
-	if err := server.Run(); err != nil {
-		log.Fatal(err)
-	}
+	return server.Run()
 }
